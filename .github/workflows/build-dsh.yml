@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write   
+      packages: write
 
     steps:
       - name: Checkout
@@ -46,6 +46,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ./dsh
+          file: ./dsh/dsh.yaml
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

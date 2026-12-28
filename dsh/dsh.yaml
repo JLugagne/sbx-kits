@@ -1,0 +1,70 @@
+# syntax=docker/sandbox-kit:3
+# DeepSeek Harness (dsh) as a self-contained workload kit.
+schemaVersion: "3"
+kind: workload
+displayName: DeepSeek Harness
+description: >-
+  DeepSeek Harness (dsh) — https://github.com/deepseek-ai/deepseek-harness —
+  running inside a Docker Sandbox, with built-in telemetry disabled and the
+  telemetry collector's domain explicitly denied at the network layer.
+sourceUrl: https://github.com/deepseek-ai/deepseek-harness
+
+capabilities:
+  # The host launches the agent rather than running the image entrypoint as
+  # PID 1, and honors the identity the image config declares.
+  - type: com.docker.sandbox/sbx@1
+
+  # Publishes the Web UI port so `sbx run` can forward it to the host.
+  - type: com.docker.sandbox/port@1
+    config:
+      name: web
+      container: 3080
+      transport: tcp
+
+  - type: com.docker.sandbox/resources@1
+    config:
+      cpu: 2.0
+      memory: 4g
+
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # DeepSeek's model API (also used for the optional search tool)
+          - api.deepseek.com
+        deny:
+          # Belt-and-suspenders: even if DSH_TELEMETRY_DISABLED were ever
+          # unset or ignored, this host cannot be reached from the sandbox.
+          - harness-telemetry.deepseeksvc.com
+
+  - type: com.docker.sandbox/credential@1
+    # MIGRATION NOTE: v2 credentials defaulted to not-required; v3 entries are
+    # required unless they opt out, so this keeps the v2 behavior.
+    optional: true
+    description: "DeepSeek API key, used by dsh for model calls (and the optional web-search tool)"
+    config:
+      service: deepseek
+      phase: runtime
+      apiKey:
+        name: DEEPSEEK_API_KEY
+        proxyManaged: true
+        inject:
+          # MIGRATION NOTE: v2 wrote `scheme: bearer`; v3 spells a bearer
+          # token as the Authorization header it actually is.
+          - domain: api.deepseek.com
+            header: Authorization
+            format: "Bearer %s"
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      # `dsh web` only binds 127.0.0.1, while the runtime forwards the published
+      # port to the sandbox's external addresses, so a relay bridges the two.
+      startup:
+        - command: ["node", "/home/agent/.dsh/sbx-relay.js"]
+          user: "1000"
+          background: true
+          description: Relay the published port to the loopback-bound dsh web server
+      # MIGRATION NOTE: v2's `sandbox.command.interactive: []`. In v3 the
+      # interactive argv is Entrypoint + this tail, without Cmd, so an empty
+      # tail runs `dsh --profile web` with no extra args.
+      interactive: []

@@ -1,0 +1,56 @@
+# syntax=docker/sandbox-kit:3
+# Reroutes the built-in claude agent's Anthropic API calls to OpenCode Go's
+# Anthropic-compatible endpoint. Only meaningful on the claude base agent:
+# the ANTHROPIC_* variables mean nothing to another agent.
+schemaVersion: "3"
+kind: mixin
+displayName: Claude Code (OpenCode Go)
+description: Route Claude Code's Anthropic API calls to the OpenCode Go subscription gateway at opencode.ai/zen/go.
+
+# The kit's own version, not the version of anything it installs: it is the
+# tag this kit publishes under, and the fallback that versions any unversioned
+# provide at publish. Bump it when this kit's declarations change.
+version: "1.0.0"
+
+# Base-agent affinity: the claude workload provides `claude`.
+requires: ["claude"]
+
+args:
+  model:
+    # Edit this default to switch model. Keep any value shell-safe and within
+    # the pattern below; the choices include Claude Haiku 5.5, MiniMax M3,
+    # MiniMax M2.7, Qwen3.8 Max/Flash, Qwen3.7 Plus and DeepSeek V4.1 Flash.
+    default: "deepseek-v4.1-flash[1m]"
+    pattern: '^[A-Za-z0-9._/:\[\]-]+$'
+    description: OpenCode Go model to pin every Claude Code alias to
+    buildArg: MODEL
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # Every request this mixin reroutes goes here. The claude base agent
+          # already allows its own hosts (api.anthropic.com, claude.ai, …);
+          # this entry adds the Go gateway.
+          - opencode.ai
+
+  - type: com.docker.sandbox/credential@1
+    # MIGRATION NOTE: v2 credentials defaulted to not-required; v3 entries are
+    # required unless they opt out, so this keeps the v2 behavior.
+    optional: true
+    description: "OpenCode Go API key, used by Claude Code for model calls"
+    config:
+      # One service: the OpenCode Go API key. The key stays on the host; the
+      # sandbox only ever sees the "proxy-managed" sentinel, which the proxy
+      # swaps for the real value on requests to opencode.ai.
+      service: opencode-go
+      phase: runtime
+      apiKey:
+        # Claude Code reads ANTHROPIC_API_KEY and sends it as x-api-key.
+        name: ANTHROPIC_API_KEY
+        proxyManaged: true
+        inject:
+          - domain: opencode.ai
+            header: x-api-key
+            format: "%s"

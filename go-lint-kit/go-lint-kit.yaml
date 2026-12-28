@@ -1,0 +1,30 @@
+# syntax=docker/sandbox-kit:3
+# A mixin overlay with the Go toolchain and the Go lint/review tools.
+schemaVersion: "3"
+kind: mixin
+displayName: Go Lint Kit
+description: >-
+  Installs the latest Go toolchain, golangci-lint (Go meta-linter),
+  go-arch-lint (architecture linter), go-surgeon and fmpath into the sandbox.
+
+# The kit's own version, not the version of anything it installs: the tools
+# are installed from their latest channels, so this is a release number for
+# these declarations only. Bump it when the kit's declarations change.
+version: "1.0.0"
+
+capabilities:
+  # What the running agent may reach when developing Go code: the toolchain
+  # download hosts and the Go module proxy/checksum database. Installing the
+  # tools themselves happens in the recipe at build time, which this policy
+  # does not govern, so there is no install phase.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # fetching and downloading Go toolchains
+          - go.dev
+          - dl.google.com
+          # Go module proxy and checksum database
+          - proxy.golang.org
+          - sum.golang.org
+          - storage.googleapis.com

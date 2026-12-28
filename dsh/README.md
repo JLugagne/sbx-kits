@@ -1,33 +1,40 @@
 # dsh — DeepSeek Harness sandbox kit
 
-A `schemaVersion: "2"`, `kind: sandbox` kit for
+A `schemaVersion: "3"`, `kind: workload` kit for
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`),
-modeled on the `claude/` kit in
-[docker/sbx-kits-contrib](https://github.com/docker/sbx-kits-contrib/blob/main/claude/):
-a base image built from the `Dockerfile` in this directory, referenced from
-`spec.yaml`, plus declarative network permissions and credential injection.
+modeled on the `claude` workload kit in
+[docker/sbx-kits-contrib](https://github.com/docker/sbx-kits-contrib):
+a content recipe (`dsh.dockerfile`) that builds the sandbox root filesystem,
+paired with a descriptor (`dsh.yaml`) that declares network permissions,
+credentials, the published port, resources, and lifecycle hooks.
 
-`dsh` isn't one of sbx's built-in agents, so — unlike a `kind: mixin` that
-extends an existing agent — this kit defines a full sandbox agent from
-scratch: its own image, entrypoint, and network policy.
+`dsh` isn't one of sbx's built-in agents, so this kit defines a full workload
+from scratch: its own image content, entrypoint, and network policy.
 
 ## 1. Build and publish the image
 
-`sandbox.image` in `spec.yaml` must point at an already-published tag —
-`sbx` doesn't build the Dockerfile itself.
+In v3 the kit descriptor and its content are one OCI image: `sbx` builds a
+local kit directory on the fly, and the published image can be consumed
+directly. The GitHub Actions workflow in `../.github/workflows/build-dsh.yml`
+builds and pushes it to GHCR on pushes touching `dsh/`.
+
+To build and push it manually:
 
 ```bash
-docker build -t ghcr.io/jlugagne/dsh-sbx-kit:latest --push .
+docker buildx build . -f dsh.yaml --push \
+  -t ghcr.io/jlugagne/dsh-sbx-kit:latest
 ```
 
-Then edit `spec.yaml` and replace `ghcr.io/jlugagne/dsh-sbx-kit:latest` with
-your actual tag.
+For local development no registry is needed:
+
+```bash
+sbx run ./dsh .
+```
 
 ## 2. Set up your DeepSeek API key
 
-The kit declares a `deepseek` credential (see below), so the real key
-stays on the host and the proxy injects it as a Bearer token for
-`api.deepseek.com` requests:
+The kit declares a `deepseek` credential, so the real key stays on the host
+and the proxy injects it as a Bearer token for `api.deepseek.com` requests:
 
 ```bash
 echo "$DEEPSEEK_API_KEY" | sbx secret set -g deepseek
@@ -36,30 +43,33 @@ echo "$DEEPSEEK_API_KEY" | sbx secret set -g deepseek
 ## 3. Run it
 
 ```bash
-sbx run --kit ./dsh dsh
+sbx run ./dsh .
 ```
 
-(`dsh` is both the kit's name and the agent positional here — for a
-`kind: sandbox` kit, the agent argument is the kit's own name.)
+From the published image:
+
+```bash
+sbx run ghcr.io/jlugagne/dsh-sbx-kit:latest .
+```
 
 From a Git repo, once pushed:
 
 ```bash
-sbx run --kit "git+https://github.com/JLugagne/sbx-kits.git#dir=dsh" dsh
+sbx run "git+https://github.com/JLugagne/sbx-kits.git#dir=dsh" .
 ```
 
-The entrypoint runs `dsh web --no-open` by default. Interactive attach
-(`command.interactive: []`) runs `dsh web` with no extra args, which opens a
-browser from inside the sandbox — harmless but unnecessary there, so
-`--no-open` on the default path is the one that matters for headless/detached
-runs.
+The image entrypoint runs `dsh --profile web` with `--no-open` as its default
+`CMD`, so headless/detached runs do not try to open a browser. The
+`lifecycle@1` `interactive: []` tail runs the entrypoint without the default
+argument for interactive TTY sessions.
 
 ## Reaching the Web UI from the host
 
 `dsh web` only binds `127.0.0.1` (it refuses `0.0.0.0` on purpose), while the
 sandbox runtime forwards a published host port to the sandbox's external
-addresses. The kit therefore ships `files/home/.dsh/sbx-relay.js` and starts
-it with `setup.startup`: it listens on the sandbox interfaces and pipes every
+addresses. The kit therefore ships `files/home/.dsh/sbx-relay.js` (baked into
+the image at `/home/agent/.dsh/sbx-relay.js`) and starts it with
+`lifecycle@1` `startup`: it listens on the sandbox interfaces and pipes every
 connection to the loopback web server. Without it, the published port accepts
 the TCP connection and then resets it (the runtime's dial to the sandbox
 address is refused).
@@ -82,7 +92,7 @@ DeepSeek Harness ships a built-in telemetry plugin
 
 This kit disables telemetry two ways, at two different layers:
 
-1. **Image-level env vars** (`Dockerfile`):
+1. **Image-level env vars** (`dsh.dockerfile`):
    ```dockerfile
    ENV DSH_TELEMETRY_DISABLED=1 \
        DSH_TELEMETRY_MODE=DISABLED
@@ -90,12 +100,14 @@ This kit disables telemetry two ways, at two different layers:
    `DSH_TELEMETRY_DISABLED=1` alone is authoritative per the project's own
    docs; `DSH_TELEMETRY_MODE=DISABLED` is set alongside it for clarity.
 
-2. **Network policy** (`spec.yaml`):
+2. **Network policy** (`dsh.yaml`):
    ```yaml
-   permissions:
-     network:
-       deny:
-         - harness-telemetry.deepseeksvc.com
+   capabilities:
+     - type: com.docker.sandbox/network-policy@1
+       config:
+         runtime:
+           deny:
+             - harness-telemetry.deepseeksvc.com
    ```
    Even if the env-var opt-out were ever bypassed by a bug, the sandbox
    still can't reach the collector — a network-layer guarantee, not just
@@ -108,11 +120,10 @@ choose to install one yourself.
 ## Notes
 
 - DeepSeek Harness is an active developer preview; expect breaking
-  changes. Consider pinning `@deepseek-ai/dsh@<version>` in the `Dockerfile`
+  changes. Consider pinning `@deepseek-ai/dsh@<version>` in `dsh.dockerfile`
   instead of the floating `latest` npm tag once you've settled on a
   version to test against.
-- No `testdata/tck.yaml` is included — that fixture is only needed if
-  you're contributing this kit upstream to `docker/sbx-kits-contrib`'s own
-  test suite, not for using it on your own.
-- `sandbox.image` points at `ghcr.io/jlugagne/dsh-sbx-kit:latest`, published
-  by this repo's `build-dsh.yml` workflow.
+- The v3 kit format requires an `sbx` release candidate or nightly build;
+  the stable release line does not yet carry the v3 load path.
+- The published image is produced by this repo's `build-dsh.yml` workflow at
+  `ghcr.io/jlugagne/dsh-sbx-kit:latest`.

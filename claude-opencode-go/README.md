@@ -1,7 +1,7 @@
 # claude-opencode-go — Claude Code on OpenCode Go
 
-A `schemaVersion: "2"`, `kind: mixin` kit for the built-in `claude` sandbox
-agent that reroutes Claude Code's Anthropic API calls to an
+A `schemaVersion: "3"`, `kind: mixin` kit for the `claude` workload that
+reroutes Claude Code's Anthropic API calls to an
 [OpenCode Go](https://opencode.ai/docs/go/) subscription through environment
 variables, with the API key resolved by the sandbox proxy.
 
@@ -26,29 +26,35 @@ printf '%s' "$OPENCODE_API_KEY" | sbx secret set -g opencode-go
 ## 2. Run it
 
 ```bash
-sbx run --kit ./claude-opencode-go claude
+sbx run claude --kit ./claude-opencode-go .
 ```
 
 From a Git repo, once pushed:
 
 ```bash
-sbx run --kit "git+https://github.com/JLugagne/sbx-kits.git#dir=claude-opencode-go" claude
+sbx run claude --kit "git+https://github.com/JLugagne/sbx-kits.git#dir=claude-opencode-go" .
 ```
 
 ## What the mixin sets
 
+The mixin recipe ships a `/etc/profile.d` drop-in exporting:
+
 | Variable | Value | Why |
 | --- | --- | --- |
 | `ANTHROPIC_BASE_URL` | `https://opencode.ai/zen/go` | Reroutes the Anthropic SDK. No trailing slash — the SDK appends `/v1/messages`, and `…/zen/go//v1/messages` answers 404. |
-| `ANTHROPIC_API_KEY` | `proxy-managed` (sentinel) | Read by Claude Code and sent as `x-api-key`; the proxy swaps in the real key for `opencode.ai`. |
 | `ANTHROPIC_AUTH_TOKEN` | empty | Explicitly cleared: Claude Code prefers it over `ANTHROPIC_API_KEY` when set, which would bypass the injected key. |
-| `ANTHROPIC_DEFAULT_OPUS_MODEL` | `minimax-m3` | Pins every model pick to a Go model. |
-| `ANTHROPIC_DEFAULT_SONNET_MODEL` | `minimax-m3` | " |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `minimax-m3` | " |
-| `CLAUDE_CODE_SUBAGENT_MODEL` | `minimax-m3` | " |
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | `deepseek-v4.1-flash[1m]` | Pins every model pick to a Go model. |
+| `ANTHROPIC_DEFAULT_SONNET_MODEL` | `deepseek-v4.1-flash[1m]` | " |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `deepseek-v4.1-flash[1m]` | " |
+| `CLAUDE_CODE_SUBAGENT_MODEL` | `deepseek-v4.1-flash[1m]` | " |
 
-The four model variables share a single YAML anchor (`&model`), so changing
-the model is a one-line edit at the anchor in `spec.yaml`.
+The four model variables come from the single `model` kit arg in
+`claude-opencode-go.yaml`, so changing the model is a one-line edit or a
+kit-arg override at run time:
+
+```bash
+sbx run claude --kit ./claude-opencode-go --kit-arg model=qwen3.8-flash .
+```
 
 ## Switching models
 
@@ -63,21 +69,26 @@ Only OpenCode Go models served on the Anthropic Messages endpoint
 | Qwen3.8 Max | `qwen3.8-max` | $15 |
 | Qwen3.8 Flash | `qwen3.8-flash` | $30 |
 | Qwen3.7 Plus | `qwen3.7-plus` | $60 |
+| DeepSeek V4.1 Flash | `deepseek-v4.1-flash[1m]` | — |
 
-To switch, save the kit locally, edit the anchored value:
+To switch, either override the `model` kit arg (above) or edit the default in
+`claude-opencode-go.yaml`:
 
 ```yaml
-ANTHROPIC_DEFAULT_OPUS_MODEL: &model "qwen3.8-flash"
+args:
+  model:
+    default: "qwen3.8-flash"
 ```
 
-and pass `--kit` at that path. Different aliases can also use different
-models (e.g. keep a cheap model on `ANTHROPIC_DEFAULT_HAIKU_MODEL` for
-background tasks).
+Different aliases could also be given different models by editing the recipe,
+for example keeping a cheap model on `ANTHROPIC_DEFAULT_HAIKU_MODEL` for
+background tasks.
 
 DeepSeek, GLM, Kimi and the other Go models are served on the
-OpenAI-compatible `/v1/chat/completions` endpoint only. Using them with
-Claude Code requires a translation proxy (Anthropic → OpenAI) running inside
-the sandbox — that is a different kit design, not an env-var change.
+OpenAI-compatible `/v1/chat/completions` endpoint as well. Using them with
+Claude Code through that endpoint requires a translation proxy
+(Anthropic → OpenAI) running inside the sandbox — that is a different kit
+design, not an env-var change.
 
 ## Notes
 
@@ -85,6 +96,8 @@ the sandbox — that is a different kit design, not an env-var change.
   `proxy-managed` sentinel, and the proxy substitutes the real value on
   outbound requests to `opencode.ai`.
 - An `anthropic` credential bound for other sandboxes does not interfere;
-  requests to `opencode.ai` are keyed by the `opencode-go` service.
+  requests to `opencode.ai` are keyed by the `opencode-go` service. The
+  credential is declared `optional: true` to match the kit's original
+  behavior.
 - Usage is capped per model by the Go plan; see the
   [OpenCode Go limits](https://opencode.ai/docs/go/).
